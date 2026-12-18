@@ -1,38 +1,58 @@
 name: Build Danzclean APK
+
 on:
   push:
   workflow_dispatch:
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Siapkan sumber project
         run: |
           if [ -f settings.gradle.kts ]; then
             echo "PROJECT_DIR=." >> "$GITHUB_ENV"
           else
             ZIP=$(ls ./*.zip 2>/dev/null | head -n 1 || true)
-            [ -n "$ZIP" ] || { echo "ZIP project tidak ditemukan" >&2; exit 1; }
-            mkdir -p _src && unzip -q -o "$ZIP" -d _src
+            if [ -z "$ZIP" ]; then
+              echo "Tidak menemukan settings.gradle.kts maupun file ZIP project di root repo." >&2
+              exit 1
+            fi
+            mkdir -p _src
+            unzip -q -o "$ZIP" -d _src
             FOUND=$(find _src -name settings.gradle.kts | head -n 1)
-            [ -n "$FOUND" ] || { echo "settings.gradle.kts tidak ada" >&2; exit 1; }
+            if [ -z "$FOUND" ]; then
+              echo "settings.gradle.kts tidak ada di dalam ZIP." >&2
+              exit 1
+            fi
             echo "PROJECT_DIR=$(dirname "$FOUND")" >> "$GITHUB_ENV"
           fi
+
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: 17 }
+        with:
+          distribution: temurin
+          java-version: 17
+
       - name: Terima lisensi Android SDK
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: 8.9 }
+        with:
+          gradle-version: 8.9
+
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
         run: gradle --no-daemon assembleRelease
+
       - name: Beri nama Danzclean.apk
         run: |
           mkdir -p dist
           APK=$(find "$PROJECT_DIR/app/build/outputs/apk/release" -name '*.apk' | head -n 1)
           cp "$APK" dist/Danzclean.apk
+          ls -la dist
+
       - uses: actions/upload-artifact@v4
         with:
           name: Danzclean-APK
