@@ -42,8 +42,48 @@ jobs:
         with:
           gradle-version: 8.9
 
+      - name: Siapkan keystore
+        working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          for NAME in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!NAME}" ]; then
+              echo "Secret $NAME belum diisi. Buka Settings > Secrets and variables > Actions." >&2
+              exit 1
+            fi
+          done
+          echo "$KEYSTORE_BASE64" | base64 -d > app/danzclean.keystore
+
+          SIZE=$(wc -c < app/danzclean.keystore)
+          echo "Ukuran file keystore hasil decode: $SIZE bytes"
+          if [ "$SIZE" -lt 100 ]; then
+            echo "Keystore hasil decode terlalu kecil/kosong ($SIZE bytes). Isi secret KEYSTORE_BASE64 kemungkinan salah atau terpotong saat disalin." >&2
+            exit 1
+          fi
+
+          if ! keytool -list -keystore app/danzclean.keystore -storepass "$KEYSTORE_PASSWORD" -storetype PKCS12 > /tmp/keytool_check.log 2>&1; then
+            echo "Keystore tidak bisa dibuka dengan KEYSTORE_PASSWORD yang ada di secret. Cek lagi isi KEYSTORE_BASE64 dan KEYSTORE_PASSWORD." >&2
+            cat /tmp/keytool_check.log >&2
+            exit 1
+          fi
+
+          if ! keytool -list -keystore app/danzclean.keystore -storepass "$KEYSTORE_PASSWORD" -storetype PKCS12 -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "Alias '$KEY_ALIAS' (secret KEY_ALIAS) tidak ditemukan di dalam keystore ini." >&2
+            exit 1
+          fi
+
+          echo "Keystore valid dan alias '$KEY_ALIAS' ditemukan. Siap dipakai untuk signing."
+
       - name: Build APK
         working-directory: ${{ env.PROJECT_DIR }}
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle --no-daemon assembleRelease
 
       - name: Beri nama Danzclean.apk
@@ -58,3 +98,9 @@ jobs:
           name: Danzclean-APK
           path: dist/Danzclean.apk
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Danzclean-mapping
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: warn
